@@ -1,4 +1,3 @@
-import os
 import datetime
 import traceback
 import streamlit as st
@@ -6,11 +5,11 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from google.auth.transport.requests import Request
+import json
+import os
 
 SCOPES = ['https://www.googleapis.com/auth/calendar']
 TIMEZONE = 'Asia/Kolkata'
-CREDENTIALS_FILE = 'credentials.json'
-TOKEN_FILE = 'token.json'
 
 st.set_page_config(page_title="Schedulo", page_icon="📅", layout="wide")
 
@@ -39,29 +38,28 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 def authenticate_google():
+    """Authenticate using credentials stored in Streamlit secrets."""
     creds = None
-    if os.path.exists(TOKEN_FILE):
-        try:
-            creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
-        except Exception:
-            creds = None
 
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
-            try:
-                creds.refresh(Request())
-            except Exception:
-                creds = None
-        if not creds:
-            if not os.path.exists(CREDENTIALS_FILE):
-                st.error(f"Missing {CREDENTIALS_FILE}. Please upload your OAuth credentials.")
-                return None
-            flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, SCOPES)
-            creds = flow.run_local_server(port=0)
-            with open(TOKEN_FILE, 'w') as token:
-                token.write(creds.to_json())
+    try:
+        # Load credentials.json and token.json from Streamlit Secrets
+        credentials_data = json.loads(st.secrets["google"]["credentials"])
+        token_data = json.loads(st.secrets["google"]["token"])
 
-    return build('calendar', 'v3', credentials=creds)
+        creds = Credentials.from_authorized_user_info(token_data, SCOPES)
+
+        # Refresh if expired
+        if creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+
+        return build('calendar', 'v3', credentials=creds)
+
+    except KeyError:
+        st.error("❌ Missing credentials or token in Streamlit Secrets.")
+    except Exception as e:
+        st.error(f"❌ Authentication failed: {e}")
+        traceback.print_exc()
+    return None
 
 
 def parse_dt(date_str, time_str):
@@ -88,9 +86,13 @@ def create_event(service, summary, start_dt_iso, end_dt_iso, attendees_emails, d
 
 def list_upcoming(service, max_results=50):
     now = datetime.datetime.utcnow().isoformat() + 'Z'
-    events_result = service.events().list(calendarId='primary', timeMin=now,
-                                          maxResults=max_results, singleEvents=True,
-                                          orderBy='startTime').execute()
+    events_result = service.events().list(
+        calendarId='primary',
+        timeMin=now,
+        maxResults=max_results,
+        singleEvents=True,
+        orderBy='startTime'
+    ).execute()
     return events_result.get('items', [])
 
 
@@ -106,10 +108,10 @@ def login_screen():
     st.write("")
 
     st.markdown("### 🔐 Authenticate with Google Calendar")
-    st.info("To use Schedulo, please sign in with your Google account and allow access to your calendar.")
+    st.info("This app uses secure Google API credentials stored privately in Streamlit Cloud Secrets.")
 
     if st.button("Sign in with Google", use_container_width=True):
-        with st.spinner("Opening authentication window..."):
+        with st.spinner("Authenticating..."):
             try:
                 service = authenticate_google()
                 if service:
@@ -133,8 +135,6 @@ def main_ui():
     if st.sidebar.button("🔒 Logout"):
         st.session_state.authenticated = False
         st.session_state.service = None
-        if os.path.exists(TOKEN_FILE):
-            os.remove(TOKEN_FILE)
         st.success("Logged out successfully.")
         st.rerun()
 
@@ -188,6 +188,7 @@ def main_ui():
         except Exception as e:
             st.error(f"Error loading events: {e}")
         st.markdown("</div>", unsafe_allow_html=True)
+
 
 if not st.session_state.authenticated:
     login_screen()
